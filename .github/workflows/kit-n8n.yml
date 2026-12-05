@@ -1,0 +1,44 @@
+name: Test kit v0, n8n self-hosted (M5, M6)
+
+# BV-338 part B. A new n8n self-hosted instance in Docker (the latest version
+# published, made-up data, created and destroyed by this job), then M5 and M6
+# of the Control Baseline through n8n's public API (kit/M5.md, kit/M6.md).
+# - No environment, no secret, no key from anyone: the instance's owner and API
+#   key are created by the test, at random, and die with the container.
+# - permissions: {}: the job's token can do nothing on the repository.
+# - The log shows only the steps and the result. The evidence (requests and
+#   answers without secrets, with the n8n version) and result.json are kept
+#   as a 30-day artifact. No release.
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths: ["kit/**", ".github/workflows/kit-n8n.yml"]
+
+permissions: {}
+
+concurrency:
+  group: kit-n8n-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  m5-m6:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      OUT: ${{ github.workspace }}/out
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: n8n M5 and M6
+        run: kit/n8n/run.sh "$OUT"
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: kit-n8n-m5-m6
+          path: out/
+          retention-days: 30
+          if-no-files-found: error

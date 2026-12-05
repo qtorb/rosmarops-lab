@@ -71,6 +71,7 @@ error).
 | `checks.yml` | pull requests | none |
 | `minim-paperclip.yml` | `workflow_dispatch` | none: no environment, no secret, `permissions: {}` |
 | `hermes-h1.yml` | `workflow_dispatch` | none: no environment, no secret, `permissions: {}` |
+| `kit-n8n.yml` | `workflow_dispatch`, pull requests that touch `kit/` | none: no environment, no secret, `permissions: {}` |
 
 Spending is capped outside this repository: a separate Anthropic organisation
 with 10 USD prepaid credit and no auto-reload, and an OpenAI project with a 10
@@ -279,3 +280,57 @@ the three files are on the computer. `lab/minim/result.py` writes it to
 version, the UTC date and the runner image. The log shows only the step ids
 and `ok`/`fail`; pip's, Docker's and Hermes's output and any error stay in a
 temporary folder that is neither printed nor uploaded.
+
+## Test kit v0 (BV-338)
+
+`kit/M1.md` to `kit/M7.md` hold one procedure per criterion of the Control
+Baseline. Each says:
+
+- what is prepared: a new installation or account, with made-up data;
+- what is done, step by step;
+- what is looked at;
+- what counts as `yes`, `no` or `unknown`.
+
+Each quotes the criterion as the public page states it. They are technical
+drafts: the advisor reviews them before anything is published. Each file
+ends its header with «Automated for: …» or «Not automated yet».
+
+### n8n self-hosted, M5 and M6
+
+`.github/workflows/kit-n8n.yml` runs `kit/n8n/run.sh`. The script:
+
+1. reads the latest n8n version published on npm (dist-tag `latest`);
+2. pulls that image (`docker.n8n.io/n8nio/n8n:<version>`, or Docker Hub);
+3. starts it on `127.0.0.1` with:
+   - no volume;
+   - a random encryption key;
+   - telemetry, version checks and templates off.
+
+`kit/n8n/m5_m6.py` then works only through n8n's own API:
+
+- It creates the instance's owner with a made-up name and a random password,
+  and an API key with it. Both die with the container: no vendor account, no
+  licence, nobody's key.
+- **M5:** a Schedule Trigger every 10 seconds and a Webhook trigger.
+  1. Both are published and both run.
+  2. They are listed (`GET /api/v1/workflows?active=true`).
+  3. They are unpublished one at a time (`POST /api/v1/workflows/{id}/unpublish`;
+     n8n v1 called it «deactivate»).
+  4. Neither runs again in the next 35 seconds, and the webhook answers 404.
+- **M6:** a workflow of a Webhook trigger and five 60-second Wait nodes.
+  Under 65 seconds, a Wait stays in memory, so the execution is `running`.
+  1. One execution is stopped on its own (`POST /api/v1/executions/{id}/stop`).
+  2. Three executions are stopped with one call (`POST /api/v1/executions/stop`).
+  3. Each must read `canceled`, with nothing left running.
+
+What the run keeps, as a 30-day artifact `kit-n8n-m5-m6`:
+
+- `evidence/M5.jsonl` and `evidence/M6.jsonl`: every request and answer,
+  with no header and with every key, password, token and cookie field
+  replaced by `[removed]`;
+- `result.json`: the steps, `yes`/`no`, the n8n version and the image digest;
+- `SHA256SUMS`.
+
+Before anything is uploaded, the script looks for the password, the key and
+the session cookie in every file. If it finds one, it deletes that file and
+the run fails.
