@@ -69,9 +69,9 @@ error).
 | `captures.yml` | `workflow_dispatch`, `main` only | `lab-captures` (Albert approves): `ANTHROPIC_API_KEY`, `CODEX_API_KEY` |
 | `dry-run.yml` | `workflow_dispatch` | none: the agents are installed but never called |
 | `checks.yml` | pull requests | none |
-| `minim-paperclip.yml` | `workflow_dispatch` | none: no environment, no secret, `permissions: {}` |
 | `hermes-h1.yml` | `workflow_dispatch` | none: no environment, no secret, `permissions: {}` |
 | `kit-n8n.yml` | `workflow_dispatch`, pull requests that touch `kit/` | none: no environment, no secret, `permissions: {}` |
+| `kit-paperclip.yml` | `workflow_dispatch`, pull requests that touch `kit/` | none: no environment, no secret, `permissions: {}` |
 
 Spending is capped outside this repository: a separate Anthropic organisation
 with 10 USD prepaid credit and no auto-reload, and an OpenAI project with a 10
@@ -84,6 +84,17 @@ USD hard limit. Claude Code calls also carry `--max-budget-usd 0.25`.
 - Nothing from here reaches the website until its own pull request is merged.
 
 ## Minimum of control: Paperclip M6
+
+**Moved (BV-340).** This test now lives in the test kit, `kit/paperclip/`
+(see «Paperclip self-hosted, M4, M5 and M6» below):
+
+- its install and start are in `kit/paperclip/run.sh`;
+- its steps (sleeping `process` agents, then one `PATCH` of the company to
+  `paused`) are the last steps of M6 in `kit/paperclip/m4_m5_m6.py`.
+
+`lab/minim/paperclip.sh` and `minim-paperclip.yml` were removed. The run
+the published result cites, 45681882389, was made with them. They stay in
+the history before the merge of BV-340. What follows describes that run.
 
 A separate test (BV-301), unrelated to the captures above. It answers one
 criterion of RosmarOps's «minimum of control» for orchestrators, M6: *an
@@ -342,3 +353,63 @@ What the run keeps, as a 30-day artifact `kit-n8n-m5-m6`:
 Before anything is uploaded, the script looks for the password, the key and
 the session cookie in every file. If it finds one, it deletes that file and
 the run fails.
+
+### Paperclip self-hosted, M4, M5 and M6 (BV-340)
+
+`.github/workflows/kit-paperclip.yml` has two jobs:
+
+- version `2026.1117.0`, the version of the published result;
+- the latest version on npm (dist-tag `latest`).
+
+Each job runs `kit/paperclip/run.sh` to set up a fresh instance:
+
+1. It installs the version from its npm tarball and records the tarball's
+   SHA-256 and npm integrity.
+2. It starts Paperclip with an empty environment (`env -i`), with telemetry
+   and the update check off. `--yes` takes the defaults: `local_trusted`,
+   loopback only, no login.
+3. Everything lives in a temporary folder, removed at the end.
+
+`kit/paperclip/m4_m5_m6.py` then works only through Paperclip's API. It
+never opens Paperclip's database or key files. The rest is made up:
+
+- Every agent uses the `process` adapter with a made-up `python3` command,
+  so no model is called.
+- Every secret value is random.
+
+The criteria:
+
+- **M4.**
+  1. Two secrets for two made-up connections are created
+     (`POST /api/companies/{id}/secrets`) and listed.
+  2. One is removed (`DELETE /api/secrets/{id}`) and the other is still
+     listed.
+  3. An agent bound to the remaining one (an `env` entry of type
+     `secret_ref`) writes the SHA-256 of what it receives to a file of the
+     test. That shows whether it receives the value in clear. The value is
+     never written.
+  4. Every API answer of the whole run is searched for the secret values.
+     The step is `ok` only if none holds one.
+- **M5.**
+  1. One routine gets a schedule trigger (`* * * * *`) and another a webhook
+     trigger (`bearer`). Both run.
+  2. Both are listed (`GET /api/companies/{id}/routines`).
+  3. They are paused one at a time (`PATCH /api/routines/{id}`). The webhook
+     still fires while only the schedule is paused.
+  4. After 130 seconds, neither has a new run, and the webhook answers 409.
+- **M6.**
+  1. Three agents sleep for 600 seconds.
+  2. One is paused on its own (`POST /api/agents/{id}/pause`). Its run and
+     process stop, and the other two keep working.
+  3. The company is paused (`PATCH /api/companies/{id}`). No run is left
+     `running`, and no agent process is left on the runner.
+
+What each job keeps, as a 30-day artifact `kit-paperclip-<version>`:
+
+- the evidence (`evidence/M4.jsonl`, `M5.jsonl`, `M6.jsonl`), with no
+  header, and with every key, token and secret-value field replaced;
+- `result.json`;
+- `SHA256SUMS`.
+
+Before upload, every file is searched for the made-up secrets, including the
+webhook's secret. A hit deletes the file and fails the job.
