@@ -1,0 +1,56 @@
+name: Test kit v0, Paperclip self-hosted (M4, M5, M6)
+
+# BV-340. A new Paperclip instance per job (made-up data, created and
+# destroyed by the job), then M4, M5 and M6 of the Control Baseline through
+# Paperclip's API (kit/M4.md, kit/M5.md, kit/M6.md). Two jobs: the version of
+# the published result (2026.1117.0) and the latest version on npm.
+# - No environment, no secret, no key and no model: the agents use the
+#   `process` adapter with made-up commands; every secret value is random.
+# - permissions: {}: the job's token can do nothing on the repository.
+# - The log shows only the steps and the result. The evidence (requests and
+#   answers without secrets) and result.json are kept as 30-day artifacts.
+#   No release.
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths: ["kit/**", ".github/workflows/kit-paperclip.yml"]
+
+permissions: {}
+
+concurrency:
+  group: kit-paperclip-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  paperclip:
+    strategy:
+      fail-fast: false
+      matrix:
+        version: ["2026.1117.0", "latest"]
+    name: paperclip ${{ matrix.version }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      OUT: ${{ github.workspace }}/out
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "24.11"
+
+      - name: Paperclip M4, M5 and M6
+        env:
+          VERSION: ${{ matrix.version }}
+        run: kit/paperclip/run.sh "$VERSION" "$OUT"
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: kit-paperclip-${{ matrix.version }}
+          path: out/
+          retention-days: 30
+          if-no-files-found: error
