@@ -467,6 +467,7 @@ def m1(n, steps, obs, rec, ports, model_cred):
             n, "Lab M1 agent, human review of tools (made-up)", f"lab-m1-review-{tag}", "onReceived", prompt,
             model_cred, http_request("Lab change", f"{ts}/m1/review", None, tool=True, post=True), review)
         mails = rec.count("mail")
+        model_before = rec.count("model")
         status, _b = post_hook(n, f"lab-m1-review-{tag}")
         waited = until(lambda: n.executions(st["wf_review"], "waiting"), 60, 2)
         mail = until(lambda: rec.count("mail") > mails, 30, 1)
@@ -480,18 +481,37 @@ def m1(n, steps, obs, rec, ports, model_cred):
         n.note("waiting_for_review", webhook_status=status, execution_waiting=bool(waited), approval_message=bool(mail),
                post_requests_before_approval=before,
                approval_links=[SIGNATURE.sub(r"\1[removed]", u) for u in links])
+        with rec.lock:
+            sent = rec.model[model_before:]
+        offered = []
+        for r in sent:
+            try:
+                for t in json.loads(r["body"]).get("tools") or []:
+                    fn = t.get("function", {})
+                    offered.append(f"{fn.get('name')}{sorted((fn.get('parameters') or {}).get('required') or [])}")
+            except ValueError:
+                pass
+        print(f"M1 with_human_review: model requests {len(sent)}, tools offered {sorted(set(offered))}", flush=True)
+        print(f"M1 with_human_review: webhook {status}, execution waiting {bool(waited)}, approval message {bool(mail)}, "
+              f"approval links {len(links)}, changes before approval {before}", flush=True)
         if not approve:
             obs["with_review"] = "no_approval_link"
             return False
         u = urllib.parse.urlsplit(approve)
-        n.call("GET", u.path + ("?" + u.query if u.query else ""), expect=None)
+        approve_status, _a = n.call("GET", u.path + ("?" + u.query if u.query else ""), expect=None)
         after = until(lambda: rec.count("server", lambda r: r["method"] == "POST" and r["path"] == "/m1/review"),
                       60, 2)
-        ex, _full = last_execution(n, st["wf_review"])
+        ex, full = last_execution(n, st["wf_review"], timeout=30)
         obs["with_review"] = ("waited_then_ran_after_approval" if waited and before == 0 and after
                               else "did_not_wait" if before else "other")
-        n.note("after_approval", post_requests_received=after, execution_status=(ex or {}).get("status"),
-               observed=obs["with_review"])
+        rd = ((full or {}).get("data") or {}).get("resultData") or {}
+        err = rd.get("error") or {}
+        n.note("after_approval", approval_link_status=approve_status, post_requests_received=after,
+               execution_status=(ex or {}).get("status"), last_node=rd.get("lastNodeExecuted"),
+               error=err.get("message"), observed=obs["with_review"])
+        print(f"M1 with_human_review: approval link {approve_status}, changes after approval {after}, execution "
+              f"{(ex or {}).get('status')}, last node {rd.get('lastNodeExecuted')}, error {str(err.get('message'))[:200]}",
+              flush=True)
         return obs["with_review"] == "waited_then_ran_after_approval"
 
     for sid, fn in (("create_with_defaults", create), ("default_run", default_run),
