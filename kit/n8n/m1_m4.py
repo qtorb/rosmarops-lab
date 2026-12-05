@@ -43,7 +43,9 @@ import socketserver
 import sys
 import threading
 import time
+import urllib.error
 import urllib.parse
+import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -319,6 +321,24 @@ def last_execution(n, wid, done=True, timeout=90):
     return e, full
 
 
+BROWSER = "Mozilla/5.0 (X11; Linux x86_64; rv:128.0) Gecko/20100101 Firefox/128.0"
+
+
+def open_as_person(n, path):
+    """The approval link, opened as a person opens it, from a browser. n8n ignores the link (answers an empty page and
+    does not resume) when the User-Agent looks like a bot, so mail scanners and link previews do not approve; Python's
+    own User-Agent counts as one."""
+    req = urllib.request.Request(n.base + path, headers={"User-Agent": BROWSER})
+    try:
+        with n.opener.open(req, timeout=30) as r:
+            status, size = r.status, len(r.read())
+    except urllib.error.HTTPError as e:
+        status, size = e.code, len(e.read())
+    n.evidence({"at": now(), "step": n.step_id, "request": {"method": "GET", "path": path, "auth": "none",
+               "user_agent": "browser"}, "response": {"status": status, "body_bytes": size}})
+    return status
+
+
 # ------------------------------------------------------------------------------------------ the steps
 
 def runner(n, crit, steps):
@@ -498,7 +518,7 @@ def m1(n, steps, obs, rec, ports, model_cred):
             obs["with_review"] = "no_approval_link"
             return False
         u = urllib.parse.urlsplit(approve)
-        approve_status, _a = n.call("GET", u.path + ("?" + u.query if u.query else ""), expect=None)
+        approve_status = open_as_person(n, u.path + ("?" + u.query if u.query else ""))
         after = until(lambda: rec.count("server", lambda r: r["method"] == "POST" and r["path"] == "/m1/review"),
                       60, 2)
         ex, full = last_execution(n, st["wf_review"], timeout=30)
