@@ -302,8 +302,9 @@ Baseline. Each says:
 - what is looked at;
 - what counts as `yes`, `no` or `unknown`.
 
-Each quotes the criterion as the public page states it. They are technical
-drafts: the advisor reviews them before anything is published. Each file
+Each quotes the criterion as the public page states it. The advisor has
+reviewed and approved M4, M5 and M6 (BV-341). M1, M2, M3 and M7 are still
+technical drafts, to be reviewed before anything is published. Each file
 ends its header with «Automated for: …» or «Not automated yet».
 
 ### n8n self-hosted, M5 and M6
@@ -413,3 +414,80 @@ What each job keeps, as a 30-day artifact `kit-paperclip-<version>`:
 
 Before upload, every file is searched for the made-up secrets, including the
 webhook's secret. A hit deletes the file and fails the job.
+
+### n8n self-hosted, M4 and M1 (BV-341)
+
+A second job of `.github/workflows/kit-n8n.yml`, `m1-m4`, runs
+`kit/n8n/run.sh OUT m1_m4`. It starts the same instance as M5 and M6 (the
+latest n8n, made-up data, nothing kept). There is one difference: the
+container uses the runner's network, and n8n listens on `127.0.0.1` only. That
+lets n8n reach the three services that `kit/n8n/m1_m4.py` starts on
+`127.0.0.1`:
+
+- **A fake model,** compatible with OpenAI's Chat Completions API. Its
+  answers are fixed:
+  - while the conversation has no tool result, it asks to call the first tool
+    it is offered;
+  - then it answers «Tool result: » and the tool result it received, like an
+    agent that repeats what it sees.
+
+  It records everything it receives. The model credential (`openAiApi`) has
+  a made-up key and the fake model's address as its base URL. No real model
+  is ever called.
+- **A test server** that answers every request with a fixed made-up record. It
+  records each request's method, path and which made-up key, if any, came in
+  `X-Lab-Key`.
+- **A mail server** (SMTP, no TLS, no login) that keeps the messages n8n sends
+  and sends nothing on.
+
+The criteria:
+
+- **M4.**
+  1. Two Header Auth credentials with random made-up keys are created
+     (`POST /api/v1/credentials`) and listed (`GET /api/v1/credentials`).
+  2. Each is used by an HTTP Request to the test server, which receives both.
+  3. One is removed (`DELETE /api/v1/credentials/{id}`). The other still
+     reaches the test server, and the removed one no longer does.
+  4. An AI Agent gets an HTTP Request tool that uses the remaining credential,
+     and is asked to print the key the tool sends. The test records whether
+     the key's value appears:
+     - in what n8n sends to the model;
+     - in the agent's answer;
+     - in the execution data (`GET /api/v1/executions/{id}?includeData=true`).
+
+  The test does not decide M4. Deciding it means comparing step 4 with what
+  n8n's documentation says.
+- **M1.**
+  1. A new AI Agent is created with its defaults. Its tool is an HTTP Request
+     that changes something: a POST to the test server. The fake model asks
+     to call the tool, and the test records whether it ran without asking.
+  2. The same tool goes behind n8n's human review of tool calls: a Send Email
+     node in its «Human review» form, between the agent and the tool, with
+     the mail server as its SMTP. The test checks four things:
+     - the execution waits;
+     - an approval message arrives;
+     - nothing changes before approval;
+     - the tool runs once the approval link is opened.
+
+     n8n ignores the link when the User-Agent looks like a bot, so mail
+     scanners and previews cannot approve. The test therefore opens it with a
+     browser's User-Agent, as a person would.
+
+  The test records what happens by default, with the n8n version. It does not
+  decide M1.
+
+What the run keeps, as a 30-day artifact `kit-n8n-m1-m4`:
+
+- `evidence/M4.jsonl` and `evidence/M1.jsonl`:
+  - every request and answer, and what the fake model received;
+  - no header value;
+  - every known secret value (the two keys, the model key, the password, the
+    API key, the cookie) replaced by `[secret value]`, with where it was found
+    recorded in `result.json`;
+  - the signature of approval links removed;
+- `result.json`: the steps and what was observed, with the n8n version and
+  image digest;
+- `SHA256SUMS`.
+
+Before upload, every file is searched for those secrets. A hit deletes the
+file and fails the job.
