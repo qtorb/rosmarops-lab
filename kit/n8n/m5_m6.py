@@ -123,6 +123,11 @@ class N8n:
     def webhook(self, path, expect=(200,)):
         return self.call("POST", f"/webhook/{path}", {"made_up": True}, expect=expect)[0]
 
+    def first_webhook(self, path):
+        """The first call after publishing: n8n registers the webhook a moment after the publish answers, and until
+        then answers 404 without running anything. Retried for up to 30 seconds."""
+        return until(lambda: self.webhook(path, expect=None) == 200, 30, 1)
+
 
 def until(fn, timeout, every=2):
     """fn() until it is true or timeout seconds pass; returns its last value."""
@@ -149,6 +154,11 @@ def chain(names):
 # ------------------------------------------------------------------------------------------ the steps
 
 def setup(n):
+    # /healthz answers before the REST routes are ready; until they are, the editor's HTML comes back instead of
+    # JSON. Wait for /rest/settings to answer JSON.
+    n.step_id = "ready"
+    if not until(lambda: isinstance(n.call("GET", "/rest/settings", expect=None)[1], dict), 120, 3):
+        raise Fail("n8n's REST API did not answer JSON")
     n.step_id = "owner"
     password = "Lab-" + secrets.token_urlsafe(18) + "9"
     n.secrets.append(password)
@@ -204,7 +214,7 @@ def m5(n, steps):
 
     def both_run():
         sched = until(lambda: len(n.executions(wf["schedule"])) >= 2, 60, 5)
-        hook = n.webhook(sched_path) == 200 and until(lambda: len(n.executions(wf["webhook"])) >= 1, 30)
+        hook = n.first_webhook(sched_path) and until(lambda: len(n.executions(wf["webhook"])) >= 1, 30)
         n.note("executions", schedule=len(n.executions(wf["schedule"])), webhook=len(n.executions(wf["webhook"])))
         return sched and hook
 
@@ -275,7 +285,7 @@ def m6(n, steps):
         return [e["id"] for e in n.executions(wf["id"], "running")]
 
     def one_running():
-        return n.webhook(path) == 200 and running(1)
+        return n.first_webhook(path) and running(1)
 
     def stop_one():
         eid = ids_running()[0]
@@ -337,8 +347,11 @@ def main(base, out, image, digest):
     try:
         version = setup(n)
         print("setup: ok", flush=True)
-    except Exception as e:  # noqa: BLE001
-        print(f"setup: fail ({type(e).__name__})", flush=True)
+    except Exception as e:  # noqa: BLE001 - only the type and the line are printed: the log is public
+        tb = e.__traceback__
+        while tb.tb_next:
+            tb = tb.tb_next
+        print(f"setup: fail ({type(e).__name__} at line {tb.tb_lineno}, step {n.step_id})", flush=True)
     for crit, fn in (("M5", m5), ("M6", m6)):
         steps = []
         if n.key:

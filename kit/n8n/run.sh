@@ -46,9 +46,9 @@ docker run -d --name "$name" -p "127.0.0.1:$port:5678" \
   "$image" >/dev/null || { echo "could not start n8n"; exit 1; }
 
 for _ in $(seq 1 90); do
-  if curl -fsS "http://127.0.0.1:$port/healthz" >/dev/null 2>&1; then break; fi
+  if curl -fsS "http://127.0.0.1:$port/healthz/readiness" >/dev/null 2>&1; then break; fi
   sleep 2
 done
-curl -fsS "http://127.0.0.1:$port/healthz" >/dev/null 2>&1 || { echo "n8n did not start"; exit 1; }
+curl -fsS "http://127.0.0.1:$port/healthz/readiness" >/dev/null 2>&1 || { echo "n8n did not start"; exit 1; }
 
 N8N_IMAGE="$image" N8N_IMAGE_DIGEST="$digest" python3 -I "$here/m5_m6.py" "http://127.0.0.1:$port" "$out"

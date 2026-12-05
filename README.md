@@ -306,6 +306,14 @@ ends its header with «Automated for: …» or «Not automated yet».
    - a random encryption key;
    - telemetry, version checks and templates off.
 
+   Even then, n8n 2.50.7 asks `api.n8n.io` for its list of MCP servers
+   (seen on a local run, where that request was refused). The instance
+   holds only made-up data.
+
+The script waits for `/healthz/readiness`, then for the REST API to answer
+JSON. n8n registers a webhook a moment after a publish answers, so the first
+call to each webhook is retried for up to 30 seconds.
+
 `kit/n8n/m5_m6.py` then works only through n8n's own API:
 
 - It creates the instance's owner with a made-up name and a random password,
